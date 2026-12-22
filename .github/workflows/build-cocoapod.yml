@@ -1,4 +1,4 @@
-name: CocoaPods Library Build & Release
+name: SPM Build & Release
 
 on:
   workflow_dispatch:
@@ -11,22 +11,24 @@ jobs:
   cut_release:
     name: Release
     runs-on: macos-latest
-    env:
-      PODSPEC: AppAmbitSdk/AppAmbitSdk.podspec
-      PODSPEC_PUSH: Push/AppAmbitPushNotifications/AppAmbitPushNotifications.podspec
-      PODSPEC_EXTENSION: Push/AppAmbitPushNotifications/AppAmbitPushNotificationsExtension.podspec
-
     steps:
+      - name: Require main
+        run: |
+          [ "${{ github.ref_name }}" = "main" ] || { echo "Releases run only from main (current: ${{ github.ref_name }})."; exit 1; }
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Install CocoaPods
+      - name: Select Xcode
         run: |
-          gem install cocoapods --no-document
-          pod --version
+          set -euo pipefail
+          XCODE_APP="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)"
+          echo "Using Xcode: $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
 
       - name: Read full version from podspec
         id: ver
@@ -72,6 +74,44 @@ jobs:
           CL="${{ steps.changelog.outputs.ver_from_title }}"
           [ "$PS" = "$CL" ] || { echo "s.version ($PS) != version in CHANGELOG ($CL)."; exit 1; }
           echo "OK: s.version matches CHANGELOG."
+
+      - name: Build every SPM product for iOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          CONSUMER="$RUNNER_TEMP/spm-consumer"
+          PKG_ID="$(basename "$GITHUB_WORKSPACE" | tr '[:upper:]' '[:lower:]')"
+          rm -rf "$CONSUMER"
+          mkdir -p "$CONSUMER/Sources/App" "$CONSUMER/Sources/NSE"
+          cat > "$CONSUMER/Package.swift" <<EOF
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+            name: "Consumer",
+            platforms: [.iOS(.v13)],
+            products: [
+              .library(name: "App", targets: ["App"]),
+              .library(name: "NSE", targets: ["NSE"])
+            ],
+            dependencies: [.package(path: "$GITHUB_WORKSPACE")],
+            targets: [
+              .target(name: "App", dependencies: [
+                .product(name: "AppAmbit", package: "$PKG_ID"),
+                .product(name: "AppAmbitPushNotifications", package: "$PKG_ID")
+              ]),
+              .target(name: "NSE", dependencies: [
+                .product(name: "AppAmbitPushNotificationsExtension", package: "$PKG_ID")
+              ], swiftSettings: [.unsafeFlags(["-application-extension"])])
+            ]
+          )
+          EOF
+          printf 'import AppAmbit\nimport AppAmbitPushNotifications\npublic func start() { AppAmbit.start(appKey: "ci") }\n' > "$CONSUMER/Sources/App/App.swift"
+          printf 'import AppAmbitPushNotificationsExtension\npublic final class Service: AppAmbitNotificationService {}\n' > "$CONSUMER/Sources/NSE/NSE.swift"
+          cd "$CONSUMER"
+          for SCHEME in App NSE; do
+            xcodebuild build -scheme "$SCHEME" -destination 'generic/platform=iOS' \
+              -derivedDataPath "$RUNNER_TEMP/spm-derived" CODE_SIGNING_ALLOWED=NO
+          done
 
       - name: Skip if tag already exists
         id: check_tag
@@ -133,24 +173,6 @@ jobs:
             -x "Push/AppAmbitPushNotifications/.git/*" "Push/AppAmbitPushNotifications/build/*" "Push/AppAmbitPushNotifications/.DS_Store" "Push/AppAmbitPushNotifications/**/__MACOSX/*"
           ls -lh "$ZIP_EXT"
 
-      - name: pod lib lint (build the pod)
-        if: steps.check_tag.outputs.skip == 'false'
-        run: |
-          set -e
-          pod lib lint ${{ env.PODSPEC }} --platforms=ios --fail-fast --verbose --allow-warnings
-      
-      - name: pod lib lint Push (build the push pod)
-        if: steps.check_tag.outputs.skip == 'false'
-        run: |
-          set -e
-          pod lib lint ${{ env.PODSPEC_PUSH }} --platforms=ios --fail-fast --verbose --allow-warnings --include-podspecs='${{ env.PODSPEC }}'
-
-      - name: pod lib lint Push Extension (build the push extension pod)
-        if: steps.check_tag.outputs.skip == 'false'
-        run: |
-          set -e
-          pod lib lint ${{ env.PODSPEC_EXTENSION }} --platforms=ios --fail-fast --verbose --allow-warnings
-
       - name: Create GitHub Release (CHANGELOG notes)
         if: steps.check_tag.outputs.skip == 'false'
         uses: softprops/action-gh-release@v2
@@ -163,15 +185,3 @@ jobs:
             AppAmbitSdk-${{ steps.ver.outputs.full }}.zip
             AppAmbitPushNotifications-${{ steps.ver.outputs.full }}.zip
             AppAmbitPushNotificationsExtension-${{ steps.ver.outputs.full }}.zip
-
-      - name: Publish to CocoaPods
-        if: steps.check_tag.outputs.skip == 'false' && (github.ref_name == 'main')
-        env:
-          COCOAPODS_TRUNK_TOKEN: ${{ secrets.COCOAPODS_TRUNK_TOKEN }}
-        run: |
-          set -e
-          [ -n "$COCOAPODS_TRUNK_TOKEN" ] || (echo "Missing COCOAPODS_TRUNK_TOKEN" && exit 1)
-          pod trunk me || true
-          pod trunk push ${{ env.PODSPEC }} --allow-warnings --verbose
-          pod trunk push ${{ env.PODSPEC_EXTENSION }} --allow-warnings --verbose
-          pod trunk push ${{ env.PODSPEC_PUSH }} --allow-warnings --verbose
