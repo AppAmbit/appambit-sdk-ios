@@ -352,6 +352,8 @@ CmsQueryObjC *query = [Cms contentWithType:@"blog_extended"];
 }];
 ```
 
+Only fields marked as filterable or sortable in the content type can be used in filters and `orderBy`. Any other field makes the request fail: pass `onError` (`getListWithCompletion:onError:` in Objective-C) to receive the server's message. Without `onError`, the completion receives an empty list.
+
 ---
 
 ### Database

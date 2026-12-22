@@ -76,19 +76,21 @@ public final class CmsQuery<T: Decodable>: ICmsQuery, @unchecked Sendable {
 
     public func getList(completion: @escaping @Sendable ([T]) -> Void, onError: (@Sendable (Error) -> Void)? = nil) {
         let endpoint = CmsEndpoint(contentType: contentType, queryItems: queryParams, isSearch: isSearch)
+        let fail: @Sendable (NSError) -> Void = { error in
+            if let onError {
+                onError(error)
+            } else {
+                AppAmbitLogger.log(message: "CMS request failed with no onError callback: \(error.localizedDescription)")
+                completion([])
+            }
+        }
         Cms.apiService.executeRequest(endpoint, responseType: [String: JSONValue].self) { result in
             guard let responseDict = result.data else {
-                let err = NSError(
-                    domain: "CmsQuery",
-                    code: 0,
-                    userInfo: [NSLocalizedDescriptionKey: "Fetch failed: \(result.errorType.rawValue)"]
-                )
-                onError?(err)
-                completion([])
+                fail(result.asError(fallback: "CMS request failed"))
                 return
             }
             guard case let .array(dataArray) = responseDict["data"] else {
-                completion([])
+                fail(AppAmbitLogger.buildError(message: "Unexpected CMS response: no data array"))
                 return
             }
             let items: [T] = dataArray.compactMap { Cms.decodeCmsItem($0) }
@@ -145,5 +147,13 @@ public final class CmsQueryObjC: NSObject, @unchecked Sendable {
         internalQuery.getList { items in
             completion(items.map { $0.toAny() })
         }
+    }
+
+    @objc(getListWithCompletion:onError:)
+    public func getList(completion: @escaping @Sendable ([Any]) -> Void,
+                        onError: @escaping @Sendable (Error) -> Void) {
+        internalQuery.getList(completion: { items in
+            completion(items.map { $0.toAny() })
+        }, onError: onError)
     }
 }
