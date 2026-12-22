@@ -64,7 +64,7 @@ class Log: Codable, @unchecked Sendable {
         dict["file_name"] = .string(fileName ?? "")
         dict["line_number"] = .string(String(lineNumber))
         dict["message"] = .string(message)
-        dict["stack_trace"] = .string(stackTrace)
+        dict["stack_trace"] = .string(ExceptionInfo.truncateStackTrace(stackTrace))
         dict["context"] = .dictionary(
             context.mapValues { .string($0) }
         )

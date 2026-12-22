@@ -17,7 +17,7 @@ public final class Crashes: NSObject, @unchecked Sendable {
                       classFqn: nil,
                       exception: nil,
                       fileName: nil,
-                      lineNumber: #line) { _ in
+                      lineNumber: 0) { _ in
             if let completion { DispatchQueue.main.async { completion() } }
         }
     }
@@ -33,7 +33,7 @@ public final class Crashes: NSObject, @unchecked Sendable {
                       classFqn: nil,
                       exception: nil,
                       fileName: nil,
-                      lineNumber: #line) { _ in
+                      lineNumber: 0) { _ in
             if let completion { DispatchQueue.main.async { completion() } }
         }
     }
@@ -50,7 +50,7 @@ public final class Crashes: NSObject, @unchecked Sendable {
                       classFqn: classFqn,
                       exception: nil,
                       fileName: nil,
-                      lineNumber: #line) { _ in
+                      lineNumber: 0) { _ in
             if let completion { DispatchQueue.main.async { completion() } }
         }
     }
@@ -66,7 +66,7 @@ public final class Crashes: NSObject, @unchecked Sendable {
                       properties: properties,
                       classFqn: classFqn,
                       fileName: nil,
-                      lineNumber: #line) { _ in
+                      lineNumber: 0) { _ in
             if let completion { DispatchQueue.main.async { completion() } }
         }
     }
@@ -124,7 +124,7 @@ public final class Crashes: NSObject, @unchecked Sendable {
         nsError: NSError,
         properties: [String: String]? = nil,
         classFqn: String? = nil,
-        fileName: String? = nil,
+        fileName: String? = #file,
         lineNumber: Int64 = #line,
         completion: (@Sendable (NSError?) -> Void)? = nil
     ) {
@@ -146,10 +146,14 @@ public final class Crashes: NSObject, @unchecked Sendable {
         nsException: NSException,
         properties: [String: String]? = nil,
         classFqn: String? = nil,
-        fileName: String? = nil,
+        fileName: String? = #file,
         lineNumber: Int64 = #line,
         completion: (@Sendable (NSError?) -> Void)? = nil
     ) {
+        let callStack = nsException.callStackSymbols.isEmpty
+            ? StackUtils.callerStack()
+            : nsException.callStackSymbols
+
         var userInfo: [String: Any] = [:]
         if let reason = nsException.reason { userInfo[NSLocalizedDescriptionKey] = reason }
         if let info = nsException.userInfo { userInfo["NSExceptionUserInfo"] = info }
@@ -158,15 +162,15 @@ public final class Crashes: NSObject, @unchecked Sendable {
         let bridged = NSError(domain: nsException.name.rawValue, code: 0, userInfo: userInfo)
         let cb: (@Sendable (NSError?) -> Void)? = completion
 
-        self.logError(
+        logErrorCapturedAt(
+            callStack: callStack,
+            message: nil,
             exception: bridged,
             properties: properties,
             classFqn: classFqn,
             fileName: fileName,
             lineNumber: lineNumber,
-            completion: { err in
-                cb?(err as NSError?)
-            }
+            completion: { err in cb?(err as NSError?) }
         )
     }
 
@@ -178,23 +182,16 @@ public final class Crashes: NSObject, @unchecked Sendable {
         lineNumber: Int64 = #line,
         completion: (@Sendable (Error?) -> Void)? = nil
     ) {
-        Queues.crashFiles.async {
-            func callLogEvent(with className: String?) {
-                Logging.logEvent(
-                    message: nil,
-                    logType: .error,
-                    exception: exception,
-                    properties: properties,
-                    classFqn: className,
-                    fileName: fileName,
-                    lineNumber: lineNumber,
-                    completion: completion
-                )
-            }
-            if let classFqn { callLogEvent(with: classFqn) }
-            else if let caller = StackUtils.getCallerClassName() { callLogEvent(with: caller) }
-            else { callLogEvent(with: nil) }
-        }
+        logErrorCapturedAt(
+            callStack: StackUtils.callerStack(),
+            message: nil,
+            exception: exception,
+            properties: properties,
+            classFqn: classFqn,
+            fileName: fileName,
+            lineNumber: lineNumber,
+            completion: completion
+        )
     }
 
     public static func logError(
@@ -206,25 +203,45 @@ public final class Crashes: NSObject, @unchecked Sendable {
         lineNumber: Int64 = #line,
         completion: (@Sendable (Error?) -> Void)? = nil
     ) {
+        logErrorCapturedAt(
+            callStack: StackUtils.callerStack(),
+            message: message,
+            exception: exception,
+            properties: properties,
+            classFqn: classFqn,
+            fileName: fileName,
+            lineNumber: lineNumber,
+            completion: completion
+        )
+    }
+
+    // callStack is captured before the queue hop: after it, the caller is no longer on the stack.
+    private static func logErrorCapturedAt(
+        callStack: [String],
+        message: String?,
+        exception: Error?,
+        properties: [String: String]?,
+        classFqn: String?,
+        fileName: String?,
+        lineNumber: Int64,
+        completion: (@Sendable (Error?) -> Void)?
+    ) {
         Queues.crashFiles.async {
-            func callLogEvent(with className: String?) {
-                Logging.logEvent(
-                    message: message,
-                    logType: .error,
-                    exception: exception,
-                    properties: properties,
-                    classFqn: className,
-                    fileName: fileName,
-                    lineNumber: lineNumber,
-                    completion: completion
-                )
-            }
-            if let classFqn { callLogEvent(with: classFqn) }
-            else if let caller = StackUtils.getCallerClassName() { callLogEvent(with: caller) }
-            else { callLogEvent(with: nil) }
+            let callerClass = classFqn ?? StackUtils.firstAppFrame(callStack)?.className
+            let exceptionInfo = exception.map { ExceptionInfo.fromError($0, callStack: callStack) }
+            Logging.logEvent(
+                message: message,
+                logType: .error,
+                exceptionInfo: exceptionInfo,
+                properties: properties,
+                classFqn: callerClass,
+                fileName: fileName,
+                lineNumber: lineNumber,
+                completion: completion
+            )
         }
     }
-    
+
     func loadCrashFileIfExists(completion: (@Sendable (Error?) -> Void)? = nil) {
         Queues.crashFiles.async {
             guard !self.isLoadingCrashes else {
@@ -374,7 +391,7 @@ public final class Crashes: NSObject, @unchecked Sendable {
 
     private func mapExceptionInfoLogEntity(exceptionInfo: ExceptionInfo) -> LogEntity {
         let stackTrace = !exceptionInfo.stackTrace.isEmpty
-        ? exceptionInfo.stackTrace
+        ? ExceptionInfo.truncateStackTrace(exceptionInfo.stackTrace)
         : AppConstants.noStackTraceAvailable
 
         let version = ServiceContainer.shared.appInfoService.appVersion ?? ""

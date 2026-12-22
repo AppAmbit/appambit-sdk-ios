@@ -20,13 +20,11 @@ class CrashHandler: @unchecked Sendable {
     
     private var crashStorageURL: URL?
     
-    private static let symbolRegex: NSRegularExpression = {
-        try! NSRegularExpression(pattern: "\\s+\\d+\\s+[^\\s]+\\s+([^\\s]+)\\s+\\+")
-    }()
-    private static let fileLineRegex: NSRegularExpression = {
-        try! NSRegularExpression(pattern: "([^/]+(?:\\.swift|\\.m|\\.h)):(\\d+)")
-    }()
-    
+    // The abort() after an uncaught NSException raises SIGABRT: don't report the crash twice.
+    nonisolated(unsafe) private static var didRecordException = false
+
+    private static let alternateStackSize = 256 * 1024
+
     private init() {
         if let crashLogsDir = CrashHandler.getCrashLogsDirectory() {
             self.crashStorageURL = crashLogsDir
@@ -56,6 +54,7 @@ class CrashHandler: @unchecked Sendable {
             
             let crashInfo = ExceptionInfo.fromNSException(exception)
             CrashHandler.shared.saveCrashInfo(crashInfo)
+            CrashHandler.didRecordException = true
             
             NotificationCenter.default.post(
                 name: .didCatchCrash,
@@ -71,34 +70,34 @@ class CrashHandler: @unchecked Sendable {
     }
     
     private func setupSignalHandlers() {
+        installAlternateStack()
         let signals = [SIGABRT, SIGSEGV, SIGILL, SIGTRAP, SIGBUS, SIGPIPE, SIGSYS, SIGFPE]
-        
+
         signals.forEach { sig in
             var action = sigaction()
-            action.sa_flags = SA_SIGINFO
+            action.sa_flags = SA_SIGINFO | SA_ONSTACK
             action.__sigaction_u.__sa_sigaction = { (signal, info, context) in
                 AppAmbitLogger.log(message: "Signal \(signal) captured")
                 if !Analytics.isManualSessionEnabled {
                     SessionManager.saveEndSession()
                 }
-                
-                if !SessionManager.isSessionActive {
-                    return;
+
+                let alreadyRecorded = signal == SIGABRT && CrashHandler.didRecordException
+                if SessionManager.isSessionActive && !alreadyRecorded {
+                    let frames = StackUtils.dropLeadingSdkFrames(StackUtils.boundedCurrentStack())
+                    let crashInfo = ExceptionInfo.fromSignalException(
+                        signalName: CrashHandler.signalName(signal),
+                        frames: frames
+                    )
+                    CrashHandler.shared.saveCrashInfo(crashInfo)
+
+                    NotificationCenter.default.post(
+                        name: .didCatchCrash,
+                        object: nil,
+                        userInfo: ["exceptionInfo": crashInfo]
+                    )
                 }
-                let backtraceSymbols = Thread.callStackSymbols
-                let crashInfo = CrashHandler.shared.createSignalCrashInfo(
-                    signal: signal,
-                    stack: backtraceSymbols)
-                
-                CrashHandler.shared.saveCrashInfo(crashInfo)
-                
-                NotificationCenter.default.post(
-                    name: .didCatchCrash,
-                    object: nil,
-                    userInfo: ["exceptionInfo": crashInfo]
-                )
-                
-            
+
                 var defaultAction = sigaction()
                 sigaction(signal, nil, &defaultAction)
                 defaultAction.__sigaction_u.__sa_handler = SIG_DFL
@@ -109,70 +108,43 @@ class CrashHandler: @unchecked Sendable {
         }
         AppAmbitLogger.log(message: "Signal Handlers configured.")
     }
-    
+
+    // Per thread: covers stack overflows on the registering (main) thread only.
+    private func installAlternateStack() {
+        let memory = UnsafeMutableRawPointer.allocate(byteCount: Self.alternateStackSize, alignment: 16)
+        var stack = stack_t(ss_sp: memory, ss_size: Self.alternateStackSize, ss_flags: 0)
+        if sigaltstack(&stack, nil) != 0 {
+            memory.deallocate()
+            AppAmbitLogger.log(message: "sigaltstack failed: \(errno)")
+        }
+    }
+
     // MARK: - Helpers
-    private func createSignalCrashInfo(signal: Int32, stack: [String]) -> ExceptionInfo {
-        let signalName: String
+    private static func signalName(_ signal: Int32) -> String {
         switch signal {
-        case SIGABRT: signalName = "SIGABRT"
-        case SIGSEGV: signalName = "SIGSEGV"
-        case SIGILL: signalName = "SIGILL"
-        case SIGTRAP: signalName = "SIGTRAP"
-        case SIGBUS: signalName = "SIGBUS"
-        case SIGPIPE: signalName = "SIGPIPE"
-        case SIGSYS: signalName = "SIGSYS"
-        case SIGFPE: signalName = "SIGFPE"
-        default: signalName = "Signal \(signal)"
+        case SIGABRT: return "SIGABRT"
+        case SIGSEGV: return "SIGSEGV"
+        case SIGILL: return "SIGILL"
+        case SIGTRAP: return "SIGTRAP"
+        case SIGBUS: return "SIGBUS"
+        case SIGPIPE: return "SIGPIPE"
+        case SIGSYS: return "SIGSYS"
+        case SIGFPE: return "SIGFPE"
+        default: return "Signal \(signal)"
         }
-        
-        let backtraceString: String = stack.joined(separator: "\n")
-        let stackTraceElements = Self.parseStackTrace(backtraceString)
-        
-        return ExceptionInfo.fromSignalException (
-            signalName: signalName,
-            source: stack.first,
-            stackTrace: backtraceString,
-            fileNameFromStackTrace: stackTraceElements.first?.fileName ?? "",
-            classFullName: stackTraceElements.first?.className ?? "",
-            lineNumberFromStackTrace: stackTraceElements.first?.lineNumber ?? 0
-        )
     }
 
-    static func parseStackTrace(_ stackTrace: String) -> [(fileName: String?, className: String?, lineNumber: Int64?)] {
-        var elements: [(String?, String?, Int64?)] = []
-        for lineSub in stackTrace.split(separator: "\n") {
-            let line = String(lineSub) as NSString
-            var fileName: String?
-            var className: String?
-            var lineNumber: Int64?
-
-            if let m = symbolRegex.firstMatch(in: String(line), options: [], range: NSRange(location: 0, length: line.length)),
-               m.numberOfRanges > 1, m.range(at: 1).location != NSNotFound {
-                let fullSymbol = line.substring(with: m.range(at: 1))
-                className = String(fullSymbol.split(separator: ".", maxSplits: 1).first ?? Substring(fullSymbol))
-            }
-
-            if let m = fileLineRegex.firstMatch(in: String(line), options: [], range: NSRange(location: 0, length: line.length)),
-               m.numberOfRanges > 2 {
-                fileName = line.substring(with: m.range(at: 1))
-                if let num = Int64(line.substring(with: m.range(at: 2))) {
-                    lineNumber = num
-                }
-            }
-            elements.append((fileName, className, lineNumber))
-        }
-        return elements
-    }
-       
     fileprivate func saveCrashInfo(_ info: ExceptionInfo) {
         guard let crashStorageURL = crashStorageURL else {
             AppAmbitLogger.log(message: "The crash storage URL could not be determined..")
             return
         }
         let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "yyyyMMdd_HHmmss"
+        dateFormatter.dateFormat = "yyyyMMdd_HHmmss_SSS"
+        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
         let timestamp = dateFormatter.string(from: info.createdAt)
-        let fileURL = crashStorageURL.appendingPathComponent("crash_\(timestamp).json")
+        let suffix = UUID().uuidString.prefix(8)
+        let fileURL = crashStorageURL.appendingPathComponent("crash_\(timestamp)_\(suffix).json")
 
         do {
             let encoder = JSONEncoder()

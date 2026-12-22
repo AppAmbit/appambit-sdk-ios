@@ -58,6 +58,75 @@ final class CrashesTests: XCTestCase {
         XCTAssertTrue((log?.message ?? "").contains("kaboom"))
     }
 
+    func testLogError_FromException_StackStartsWithHeaderAndCaller() throws {
+        api.stub(LogEndpoint.self, result: ApiResult<LogResponse>.fail(.unknown, message: "fail"))
+        let sample = NSError(domain: "unit", code: 7, userInfo: [NSLocalizedDescriptionKey: "kaboom"])
+
+        waitAsync { done in Crashes.logError(exception: sample) { _ in done() } }
+
+        let log = try XCTUnwrap(storage.getOldest100Logs().first)
+        let lines = log.stackTrace.components(separatedBy: "\n")
+        XCTAssertEqual(lines.first, "unit (7): kaboom")
+        // Captured before the hop to the SDK's queue: the caller is on top, not the SDK or libdispatch.
+        XCTAssertFalse(StackUtils.isSdkFrame(lines[1]), lines[1])
+        XCTAssertTrue(lines[1].contains("testLogError_FromException_StackStartsWithHeaderAndCaller"), lines[1])
+        XCTAssertEqual(log.classFQN, "AppAmbitTests.CrashesTests")
+    }
+
+    func testLogError_ExplicitClassAndFileWinOverStackPlaceholders() throws {
+        api.stub(LogEndpoint.self, result: ApiResult<LogResponse>.fail(.unknown, message: "fail"))
+        let sample = NSError(domain: "unit", code: 1, userInfo: nil)
+
+        waitAsync { done in
+            Crashes.logError(exception: sample, classFqn: "Checkout", fileName: "Checkout.swift", lineNumber: 12) { _ in done() }
+        }
+
+        let log = try XCTUnwrap(storage.getOldest100Logs().first)
+        XCTAssertEqual(log.classFQN, "Checkout")
+        XCTAssertEqual(log.fileName, "Checkout.swift")
+        XCTAssertEqual(log.lineNumber, 12)
+    }
+
+    func testLogError_Message_ClassComesFromCallerNotSdk() throws {
+        api.stub(LogEndpoint.self, result: ApiResult<LogResponse>.fail(.unknown, message: "fail"))
+
+        waitAsync { done in Crashes.logError(message: "boom") { _ in done() } }
+
+        let log = try XCTUnwrap(storage.getOldest100Logs().first)
+        XCTAssertEqual(log.classFQN, "AppAmbitTests.CrashesTests")
+    }
+
+    func testStackTrace_IsCappedAtBackendLimit() {
+        let frames = Array(repeating: String(repeating: "x", count: 200), count: 1000)
+        let trace = ExceptionInfo.buildStackTrace(header: "T: m", frames: frames)
+        XCTAssertEqual(trace.count, AppConstants.stackTraceMaxCharacters)
+        XCTAssertTrue(trace.hasPrefix("T: m\n"))
+    }
+
+    func testStoredOversizedStackTrace_IsCappedWhenSent() {
+        let log = LogEntity()
+        log.stackTrace = String(repeating: "y", count: 100_000)
+        guard case .dictionary(let dict) = log.toMultipartValue(),
+              case .string(let sent)? = dict["stack_trace"] else {
+            return XCTFail("stack_trace missing")
+        }
+        XCTAssertEqual(sent.count, AppConstants.stackTraceMaxCharacters)
+    }
+
+    func testStackUtils_ClassNameFromRealFrames() throws {
+        let swiftFrame = "13  AppAmbit.App.Swift.debug.dylib      0x0000000105481210 $s09AppAmbit_A6_Swift12OrderServiceC9crashObjCyyF + 88"
+        let closureFrame = "14  AppAmbit.App.Swift.debug.dylib      0x0000000105480834 $s09AppAmbit_A6_Swift11ProbeRunnerO3runyyFZyyScMYccfU_ + 508"
+        let objcFrame = "12  CoreFoundation                      0x00000001803902e0 -[__NSArray0 objectEnumerator] + 0"
+        let sdkFrame = "0   AppAmbit_-728F5FFC594F97EA_PackageP 0x000000010354109c $s8AppAmbit13ExceptionInfoV9fromErroryACs0F0_pFZ + 244"
+
+        XCTAssertEqual(try XCTUnwrap(StackUtils.parse(swiftFrame)).className, "AppAmbit_App_Swift.OrderService")
+        XCTAssertEqual(try XCTUnwrap(StackUtils.parse(closureFrame)).className, "AppAmbit_App_Swift.ProbeRunner")
+        XCTAssertEqual(try XCTUnwrap(StackUtils.parse(objcFrame)).className, "__NSArray0")
+        XCTAssertTrue(StackUtils.isSdkFrame(sdkFrame))
+        XCTAssertFalse(StackUtils.isSdkFrame(swiftFrame))
+        XCTAssertEqual(StackUtils.dropLeadingSdkFrames([sdkFrame, swiftFrame, objcFrame]), [swiftFrame, objcFrame])
+    }
+
     func testSendBatchLogs_WithApiSuccess_RemovesLogsFromStorage() throws {
         let now = Date()
         let first = LogEntity()
