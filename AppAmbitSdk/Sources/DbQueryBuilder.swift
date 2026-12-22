@@ -241,7 +241,12 @@ public final class DbQueryBuilder: NSObject {
             sql += " ORDER BY \(quoted(column))" + (state.orderByAscending ? "" : " DESC")
         }
         let effective = overrideLimit > 0 ? overrideLimit : state.limitValue
-        if effective > 0  { sql += " LIMIT \(effective)" }
+        if effective > 0 {
+            sql += " LIMIT \(effective)"
+        } else if state.offsetValue > 0 {
+            // SQLite requires LIMIT before OFFSET; -1 means unlimited.
+            sql += " LIMIT -1"
+        }
         if state.offsetValue > 0 { sql += " OFFSET \(state.offsetValue)" }
         return sql
     }

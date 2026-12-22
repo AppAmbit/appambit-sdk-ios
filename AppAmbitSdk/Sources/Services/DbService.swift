@@ -22,11 +22,11 @@ final class DbService: @unchecked Sendable {
             Queues.netDecode.async {
                 guard !token.isCancelled else { return }
                 if result.errorType != .none {
-                    completion(nil, result.errorType)
+                    completion(nil, result.asError(fallback: "Database request failed"))
                     return
                 }
                 guard let response = result.data else {
-                    completion(nil, ApiErrorType.unknown)
+                    completion(nil, DbError.noResult)
                     return
                 }
                 completion(response.first, nil)
@@ -49,11 +49,11 @@ final class DbService: @unchecked Sendable {
             Queues.netDecode.async {
                 guard !token.isCancelled else { return }
                 if result.errorType != .none {
-                    completion(nil, result.errorType)
+                    completion(nil, result.asError(fallback: "Database request failed"))
                     return
                 }
                 guard let response = result.data else {
-                    completion(nil, ApiErrorType.unknown)
+                    completion(nil, DbError.noResult)
                     return
                 }
                 completion(response.toDbResults(), nil)

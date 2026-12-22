@@ -361,11 +361,11 @@ final class AppAmbitApiService: ApiService, @unchecked Sendable {
         } else if let dictionary = payload as? [String: Any] {
             payloadDictionary = dictionary
         } else {
-            throw ApiErrorType.unknown
+            throw ApiExceptions.invalidPayload
         }
 
         guard JSONSerialization.isValidJSONObject(payloadDictionary) else {
-            throw ApiErrorType.unknown
+            throw ApiExceptions.invalidPayload
         }
         return try JSONSerialization.data(withJSONObject: payloadDictionary, options: [.prettyPrinted])
     }
@@ -389,15 +389,20 @@ final class AppAmbitApiService: ApiService, @unchecked Sendable {
 
                 case .failure(let error as ApiExceptions):
                     let apiErrorType: ApiErrorType
+                    var statusCode: Int?
                     switch error {
                     case .unauthorized:
                         apiErrorType = .unauthorized
+                        statusCode = 401
                     case .networkError:
                         apiErrorType = .networkUnavailable
+                    case .httpError(let code, _):
+                        apiErrorType = .unknown
+                        statusCode = code > 0 ? code : nil
                     default:
                         apiErrorType = .unknown
                     }
-                    completion(.fail(apiErrorType, message: error.localizedDescription))
+                    completion(.fail(apiErrorType, message: error.localizedDescription, statusCode: statusCode))
 
                 case .failure(let error):
                     completion(.fail(.unknown, message: error.localizedDescription))
@@ -434,7 +439,7 @@ final class AppAmbitApiService: ApiService, @unchecked Sendable {
             default:
                 throw ApiExceptions.httpError(
                     statusCode: httpResponse.statusCode,
-                    message: "HTTP error"
+                    message: ApiExceptions.serverMessage(from: data) ?? "HTTP error"
                 )
             }
         }
