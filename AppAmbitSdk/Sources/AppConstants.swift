@@ -10,6 +10,8 @@ class AppConstants {
     static let trackEventNameMaxLimit = 80;
     static let trackEventMaxPropertyLimit = 20;
     static let trackEventPropertyMaxCharacters = 80;
+    // Longer stack traces make the backend reject the whole log batch (422).
+    static let stackTraceMaxCharacters = 65535
     static let liveSessionStreaming = "live_session_streaming"
     static let networkTimeout: TimeInterval = 20
     static let cloudCodeTimeout: TimeInterval = 60

@@ -361,11 +361,11 @@ final class AppAmbitApiService: ApiService, @unchecked Sendable {
         } else if let dictionary = payload as? [String: Any] {
             payloadDictionary = dictionary
         } else {
-            throw ApiErrorType.unknown
+            throw ApiExceptions.invalidPayload
         }
 
         guard JSONSerialization.isValidJSONObject(payloadDictionary) else {
-            throw ApiErrorType.unknown
+            throw ApiExceptions.invalidPayload
         }
         return try JSONSerialization.data(withJSONObject: payloadDictionary, options: [.prettyPrinted])
     }
@@ -389,15 +389,20 @@ final class AppAmbitApiService: ApiService, @unchecked Sendable {
 
                 case .failure(let error as ApiExceptions):
                     let apiErrorType: ApiErrorType
+                    var statusCode: Int?
                     switch error {
                     case .unauthorized:
                         apiErrorType = .unauthorized
+                        statusCode = 401
                     case .networkError:
                         apiErrorType = .networkUnavailable
+                    case .httpError(let code, _):
+                        apiErrorType = .unknown
+                        statusCode = code > 0 ? code : nil
                     default:
                         apiErrorType = .unknown
                     }
-                    completion(.fail(apiErrorType, message: error.localizedDescription))
+                    completion(.fail(apiErrorType, message: error.localizedDescription, statusCode: statusCode))
 
                 case .failure(let error):
                     completion(.fail(.unknown, message: error.localizedDescription))
@@ -434,7 +439,7 @@ final class AppAmbitApiService: ApiService, @unchecked Sendable {
             default:
                 throw ApiExceptions.httpError(
                     statusCode: httpResponse.statusCode,
-                    message: "HTTP error"
+                    message: ApiExceptions.serverMessage(from: data) ?? "HTTP error"
                 )
             }
         }
@@ -493,13 +498,10 @@ final class AppAmbitApiService: ApiService, @unchecked Sendable {
             completion(.fail(.unknown, message: "Invalid CMS base URL"))
             return
         }
-        let basePath = cmsURL.path
-        let rawPath = (basePath + endpoint.url)
-            .replacingOccurrences(of: "%5B", with: "[", options: .caseInsensitive)
-            .replacingOccurrences(of: "%5D", with: "]", options: .caseInsensitive)
+        let rawPath = cmsURL.path + endpoint.url
 
         guard let appKey = try? ServiceContainer.shared.storageService.getAppId(), !appKey.isEmpty else {
-            completion(.fail(.unauthorized, message: "SDK not yet initialized — X-App-Key unavailable"))
+            completion(.fail(.unauthorized, message: "SDK not yet initialized: X-App-Key unavailable"))
             return
         }
 
@@ -508,15 +510,20 @@ final class AppAmbitApiService: ApiService, @unchecked Sendable {
 
         let connection = NWConnection(host: NWEndpoint.Host(host), port: 443, using: NWParameters(tls: tlsOptions))
 
+        // NWConnection has no timeout and stays in .waiting while offline.
+        let finish = CmsCompletionOnce(connection: connection, completion: completion)
+        Queues.netDecode.asyncAfter(deadline: .now() + AppConstants.networkTimeout) {
+            finish.call(.fail(.networkUnavailable, message: "CMS request timed out"))
+        }
+
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
             switch state {
             case .ready:
                 self.sendCmsRawHTTP(connection: connection, host: host, path: rawPath,
-                                    appKey: appKey, responseType: responseType, completion: completion)
+                                    appKey: appKey, responseType: responseType, completion: finish.call)
             case .failed(let error):
-                connection.cancel()
-                Queues.netDecode.async { completion(.fail(.networkUnavailable, message: error.localizedDescription)) }
+                finish.call(.fail(.networkUnavailable, message: error.localizedDescription))
             default:
                 break
             }
@@ -586,9 +593,10 @@ final class AppAmbitApiService: ApiService, @unchecked Sendable {
         AppAmbitLogger.log(message: "HTTP RESPONSE CODE: \(statusCode)")
         if let s = String(data: body, encoding: .utf8) { print("HTTP RESPONSE BODY:\n\(s)") }
         #endif
+        let serverMessage = ApiExceptions.serverMessage(from: body)
         switch statusCode {
         case 401:
-            completion(.fail(.unauthorized, message: "Unauthorized"))
+            completion(.fail(.unauthorized, message: serverMessage ?? "Unauthorized", statusCode: 401))
         case 200..<300:
             do {
                 completion(.success(try JSONDecoder().decode(responseType, from: body)))
@@ -596,7 +604,8 @@ final class AppAmbitApiService: ApiService, @unchecked Sendable {
                 completion(.fail(.unknown, message: "Decode: \(error.localizedDescription)"))
             }
         default:
-            completion(.fail(.unknown, message: "HTTP \(statusCode)"))
+            let detail = serverMessage.map { ": \($0)" } ?? ""
+            completion(.fail(.unknown, message: "HTTP \(statusCode)\(detail)", statusCode: statusCode))
         }
     }
 
@@ -730,5 +739,26 @@ final class AppAmbitApiService: ApiService, @unchecked Sendable {
                 completion(rawResponse)
             }
         }.resume()
+    }
+}
+
+private final class CmsCompletionOnce<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var completion: (@Sendable (ApiResult<T>) -> Void)?
+    private let connection: NWConnection
+
+    init(connection: NWConnection, completion: @escaping @Sendable (ApiResult<T>) -> Void) {
+        self.connection = connection
+        self.completion = completion
+    }
+
+    @Sendable func call(_ result: ApiResult<T>) {
+        lock.lock()
+        let pending = completion
+        completion = nil
+        lock.unlock()
+        guard let pending else { return }
+        connection.cancel()
+        pending(result)
     }
 }

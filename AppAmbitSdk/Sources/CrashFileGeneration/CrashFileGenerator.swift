@@ -2,7 +2,7 @@ import Foundation
 
 final class CrashFileGenerator {
 
-    static func generateCrashLog(exception: NSException?, stackTrace: String?, error: Error?) -> String {
+    static func generateCrashLog(stackTrace: String) -> String {
         var log = ""
         let services = ServiceContainer.shared
         let appInfo = services.appInfoService
@@ -17,24 +17,8 @@ final class CrashFileGenerator {
 
         log += "\n"
         log += "iOS Exception Stack:\n"
-
-        if let ex = exception {
-            log += ex.callStackSymbols.joined(separator: "\n")
-            log += "\n"
-        }
-
-        if let st = stackTrace, !st.isEmpty {
-            log += st
-            log += "\n"
-        }
-
-        if error != nil {
-            log += Thread.callStackSymbols.joined(separator: "\n")
-            log += "\n"
-        }
-
-        log += "\n\n"
-        addFrames(to: &log)
+        log += stackTrace
+        log += "\n"
         return log
     }
 
@@ -50,14 +34,5 @@ final class CrashFileGenerator {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         log += "Date: \(formatter.string(from: Date()))\n"
-    }
-
-    private static func addFrames(to log: inout String) {
-        let frames = Thread.callStackSymbols
-        log += "Backtrace (current thread):\n"
-        for (index, frame) in frames.enumerated() {
-            log += "  Frame \(index): \(frame)\n"
-        }
-        log += "\n"
     }
 }

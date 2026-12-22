@@ -118,7 +118,7 @@ Set it up from the AppAmbit dashboard under **Settings → AI Assistant**, where
    https://github.com/AppAmbit/appambit-sdk-ios
    ```
 
-3. Set **Dependency Rule** to **Up to Next Major Version** starting at `v1.2.0`.
+3. Set **Dependency Rule** to **Up to Next Major Version** starting at `v1.2.1`.
 4. Click **Add Package**, then attach each product to the target that needs it:
 
 | Product | Add to target | Import |
@@ -131,7 +131,7 @@ Set it up from the AppAmbit dashboard under **Settings → AI Assistant**, where
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/AppAmbit/appambit-sdk-ios", from: "1.2.0")
+    .package(url: "https://github.com/AppAmbit/appambit-sdk-ios", from: "1.2.1")
 ],
 targets: [
     .target(
@@ -150,7 +150,7 @@ Add this to your Podfile:
 ```ruby
 pod 'AppAmbitSdk'
 # or specify version
-pod 'AppAmbitSdk', '~> 1.2.0'
+pod 'AppAmbitSdk', '~> 1.2.1'
 ```
 
 Then run:
@@ -351,6 +351,8 @@ CmsQueryObjC *query = [Cms contentWithType:@"blog_extended"];
     NSLog(@"%@", items); // each item is an NSDictionary of the entry's fields
 }];
 ```
+
+Only fields marked as filterable or sortable in the content type can be used in filters and `orderBy`. Any other field makes the request fail: pass `onError` (`getListWithCompletion:onError:` in Objective-C) to receive the server's message. Without `onError`, the completion receives an empty list.
 
 ---
 

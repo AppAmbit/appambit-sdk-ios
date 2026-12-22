@@ -1,3 +1,26 @@
+## Version 1.2.1
+
+### AppAmbit
+
+* **[Fix]** `logError` captures the caller's stack before switching queues, skips the SDK's own frames and takes the class name from the first app frame.
+* **[Fix]** Stack traces start with a `Type: message` line and are capped at 65535 characters.
+* **[Fix]** An uncaught `NSException` is no longer overwritten by the `SIGABRT` that follows it.
+* **[Fix]** Crash files get unique names, so two crashes never overwrite each other.
+* **[Fix]** Signal handlers run on an alternate stack, so stack overflows are reported.
+* **[Fix]** CMS query names and values are percent-encoded. Values with `+`, `&`, `=` or accents now reach the server unchanged.
+* **[Fix]** CMS requests time out after the network timeout and call back exactly once.
+* **[Fix]** When `onError` is passed to a CMS request, it receives the server's error and `completion` is not called. Objective-C gains `getListWithCompletion:onError:`.
+* **[Fix]** Database errors reach the caller as `com.appambit.sdk` errors that include the server's code, message and HTTP status.
+* **[Fix]** Unsupported database parameters fail with a clear `invalidPayload` message.
+* **[Fix]** A database query with an offset and no limit is now valid.
+* **[Fix]** SDK diagnostics, including the database path, are printed only in debug builds.
+
+### AppAmbit Push Notifications
+
+* **[Fix]** Push logs are printed only in debug builds.
+
+___
+
 ## Version 1.2.0
 
 - Added Cloud Code HTTP invocation for Swift and Objective-C.

@@ -58,6 +58,37 @@ final class AppAmbitDbTests: XCTestCase {
         XCTAssertNotNil(box.value)
     }
 
+    func testExecute_WhenServerRejects_SurfacesServerMessageAndStatus() {
+        api.stub(DbQueryEndpoint.self, result: ApiResult<DbApiResponse>.fail(
+            .unknown,
+            message: "HTTP 403: database_not_linked: This app isn't linked to a database.",
+            statusCode: 403
+        ))
+
+        let box = Box<Error>()
+        waitAsync { done in
+            AppAmbitDb.execute("SELECT 1") { _, error in
+                box.value = error
+                done()
+            }
+        }
+
+        let error = box.value as NSError?
+        XCTAssertEqual(error?.domain, "com.appambit.sdk")
+        XCTAssertEqual(error?.code, 403)
+        XCTAssertTrue(error?.localizedDescription.contains("isn't linked to a database") ?? false)
+    }
+
+    func testApiExceptions_ServerMessage_ReadsFlatAndNestedBodies() {
+        let flat = Data(#"{"error":"database_not_linked","message":"Not linked."}"#.utf8)
+        XCTAssertEqual(ApiExceptions.serverMessage(from: flat), "database_not_linked: Not linked.")
+
+        let nested = Data(#"{"error":{"status":422,"code":"INVALID_FILTER","message":"Bad field."}}"#.utf8)
+        XCTAssertEqual(ApiExceptions.serverMessage(from: nested), "INVALID_FILTER: Bad field.")
+
+        XCTAssertNil(ApiExceptions.serverMessage(from: Data("not json".utf8)))
+    }
+
     // MARK: - batch()
 
     func testBatch_CallsBatchEndpoint() {
@@ -331,6 +362,14 @@ final class AppAmbitDbTests: XCTestCase {
         let sql = builder.buildSelectSQL(overrideLimit: -1)
         XCTAssertTrue(sql.contains("LIMIT 10"))
         XCTAssertTrue(sql.contains("OFFSET 20"))
+    }
+
+    func testBuildSQL_OffsetWithoutLimit_AddsUnboundedLimit() {
+        let builder = DbQueryBuilder(table: "users", dbService: nil)
+        _ = builder.offset(20)
+        let sql = builder.buildSelectSQL(overrideLimit: -1)
+        // SQLite rejects OFFSET without a preceding LIMIT.
+        XCTAssertTrue(sql.hasSuffix("LIMIT -1 OFFSET 20"), sql)
     }
 
     func testBuildSQL_OverrideLimit_TakesPrecedenceOverSet() {

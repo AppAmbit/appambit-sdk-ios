@@ -16,20 +16,6 @@ final class Logging: @unchecked Sendable {
     static func logEvent(
         message: String?,
         logType: LogType,
-        exception: Error?,
-        properties: [String: String]?,
-        classFqn: String?,
-        fileName: String?,
-        lineNumber: Int64,
-        completion: (@Sendable (Error?) -> Void)? = nil
-    ) {
-        let exception = exception != nil ? ExceptionInfo.fromError(exception!) : nil
-        logEvent(message: message, logType: logType, exceptionInfo: exception, properties: properties, classFqn: classFqn, fileName: fileName, lineNumber: lineNumber, completion: completion)
-    }
-
-    static func logEvent(
-        message: String?,
-        logType: LogType,
         exceptionInfo: ExceptionInfo?,
         properties: [String: String]?,
         classFqn: String?,
@@ -44,9 +30,8 @@ final class Logging: @unchecked Sendable {
             return
         }
 
-        let stackTrace = (exceptionInfo?.stackTrace != nil && !(exceptionInfo?.stackTrace.isEmpty ?? true))
-            ? exceptionInfo!.stackTrace
-            : AppConstants.noStackTraceAvailable
+        let stackTrace = firstNonEmpty(exceptionInfo?.stackTrace)
+            .map(ExceptionInfo.truncateStackTrace) ?? AppConstants.noStackTraceAvailable
 
         let version = ServiceContainer.shared.appInfoService.appVersion ?? ""
         let build = ServiceContainer.shared.appInfoService.build ?? ""
@@ -65,18 +50,11 @@ final class Logging: @unchecked Sendable {
             log.sessionId = SessionManager.sessionId
         }
         log.appVersion = appVersionInfo
-        log.classFQN = (exceptionInfo?.classFullName.isEmpty ?? true)
-            ? (classFqn?.isEmpty ?? true ? AppConstants.unknownClass : classFqn)
-            : exceptionInfo?.classFullName
-        log.fileName = (exceptionInfo?.fileNameFromStackTrace.isEmpty ?? true)
-            ? (fileName?.isEmpty ?? true ? AppConstants.unknownFileName : fileName)
-            : exceptionInfo?.fileNameFromStackTrace
-        log.lineNumber = (exceptionInfo != nil && exceptionInfo!.lineNumberFromStackTrace != 0)
-            ? exceptionInfo!.lineNumberFromStackTrace
-            : lineNumber
-        log.message = (exceptionInfo?.message?.isEmpty == false)
-            ? exceptionInfo!.message!
-            : (message ?? "")
+        log.classFQN = firstNonEmpty(classFqn, exceptionInfo?.classFullName) ?? AppConstants.unknownClass
+        log.fileName = firstNonEmpty(exceptionInfo?.fileNameFromStackTrace, fileName) ?? AppConstants.unknownFileName
+        let traceLine = exceptionInfo?.lineNumberFromStackTrace ?? 0
+        log.lineNumber = traceLine != 0 ? traceLine : lineNumber
+        log.message = firstNonEmpty(exceptionInfo?.message, message) ?? ""
         log.stackTrace = stackTrace
         log.context = cleanedProperties
         log.type = logType
@@ -86,6 +64,10 @@ final class Logging: @unchecked Sendable {
         sendOrSaveLogEvent(log) { error in
             DispatchQueue.main.async { completion?(error) }
         }
+    }
+
+    private static func firstNonEmpty(_ values: String?...) -> String? {
+        values.lazy.compactMap { $0 }.first { !$0.isEmpty }
     }
 
     static func getFile(exceptionIn: ExceptionInfo?) -> MultipartFile? {
