@@ -31,7 +31,7 @@ class CrashHandler: @unchecked Sendable {
         if let crashLogsDir = CrashHandler.getCrashLogsDirectory() {
             self.crashStorageURL = crashLogsDir
         } else {
-            debugPrint("[CrashHandler] ERROR: The crash log directory could not be determined or created.")
+            AppAmbitLogger.log(message: "The crash log directory could not be determined or created.")
             self.crashStorageURL = nil
         }
     }
@@ -44,7 +44,7 @@ class CrashHandler: @unchecked Sendable {
     private func setupExceptionHandler() {
         previousHandler = NSGetUncaughtExceptionHandler()
         let newHandler: ExceptionHandler = { exception in
-            debugPrint("[CrashHandler] NSException captured: \(exception.name.rawValue) - \(exception.reason ?? "No reason")")
+            AppAmbitLogger.log(message: "NSException captured: \(exception.name.rawValue) - \(exception.reason ?? "No reason")")
             
             if !Analytics.isManualSessionEnabled {
                 SessionManager.saveEndSession()
@@ -67,7 +67,7 @@ class CrashHandler: @unchecked Sendable {
         }
         
         NSSetUncaughtExceptionHandler(newHandler)
-        debugPrint("[CrashHandler] NSExceptionHandler configured.")
+        AppAmbitLogger.log(message: "NSExceptionHandler configured.")
     }
     
     private func setupSignalHandlers() {
@@ -77,7 +77,7 @@ class CrashHandler: @unchecked Sendable {
             var action = sigaction()
             action.sa_flags = SA_SIGINFO
             action.__sigaction_u.__sa_sigaction = { (signal, info, context) in
-                debugPrint("[CrashHandler] Signal \(signal) captured")
+                AppAmbitLogger.log(message: "Signal \(signal) captured")
                 if !Analytics.isManualSessionEnabled {
                     SessionManager.saveEndSession()
                 }
@@ -107,7 +107,7 @@ class CrashHandler: @unchecked Sendable {
             }
             sigaction(sig, &action, nil)
         }
-        debugPrint("[CrashHandler] Signal Handlers configured.")
+        AppAmbitLogger.log(message: "Signal Handlers configured.")
     }
     
     // MARK: - Helpers
@@ -166,7 +166,7 @@ class CrashHandler: @unchecked Sendable {
        
     fileprivate func saveCrashInfo(_ info: ExceptionInfo) {
         guard let crashStorageURL = crashStorageURL else {
-            debugPrint("[CrashHandler] The crash storage URL could not be determined..")
+            AppAmbitLogger.log(message: "The crash storage URL could not be determined..")
             return
         }
         let dateFormatter = DateFormatter()
@@ -180,9 +180,9 @@ class CrashHandler: @unchecked Sendable {
             encoder.dateEncodingStrategy = .iso8601
             let data = try encoder.encode(info)
             try data.write(to: fileURL, options: .atomic)
-            debugPrint("[CrashHandler] Crash information saved in \(fileURL.lastPathComponent)")
+            AppAmbitLogger.log(message: "Crash information saved in \(fileURL.lastPathComponent)")
         } catch {
-            debugPrint("[CrashHandler] Error saving crash info: \(error.localizedDescription)")
+            AppAmbitLogger.log(message: "Error saving crash info: \(error.localizedDescription)")
         }
     }
     
@@ -203,9 +203,9 @@ class CrashHandler: @unchecked Sendable {
         
         do {
             try "".write(to: flagFileUrl, atomically: true, encoding: .utf8)
-            debugPrint("[Crashes] Crash flag file created at: \(flagFileUrl.lastPathComponent)")
+            AppAmbitLogger.log(message: "Crash flag file created at: \(flagFileUrl.lastPathComponent)")
         } catch {
-            debugPrint("[Crashes] ERROR creating crash flag file: \(error.localizedDescription)")
+            AppAmbitLogger.log(message: "ERROR creating crash flag file: \(error.localizedDescription)")
         }
     }
     
@@ -215,19 +215,19 @@ class CrashHandler: @unchecked Sendable {
         if FileManager.default.fileExists(atPath: flagFileUrl.path) {
             do {
                 try FileManager.default.removeItem(at: flagFileUrl)
-                debugPrint("[Crashes] Crash flag file cleared.")
+                AppAmbitLogger.log(message: "Crash flag file cleared.")
             } catch {
-                debugPrint("[Crashes] ERROR clearing crash flag file: \(error.localizedDescription)")
+                AppAmbitLogger.log(message: "ERROR clearing crash flag file: \(error.localizedDescription)")
             }
         } else {
-            debugPrint("[Crashes] Crash flag file does not exist, no need to clear.")
+            AppAmbitLogger.log(message: "Crash flag file does not exist, no need to clear.")
         }
     }
     
     static func existCrashFlag() -> Bool {
         guard let flagFileUrl = getCrashFlagFileUrl() else { return false }
         let crashed = FileManager.default.fileExists(atPath: flagFileUrl.path)
-        debugPrint("[Crashes] didCrashInLastSession: \(crashed ? "YES" : "NO")")
+        AppAmbitLogger.log(message: "didCrashInLastSession: \(crashed ? "YES" : "NO")")
         return crashed
     }
 
@@ -240,7 +240,7 @@ class CrashHandler: @unchecked Sendable {
     
     public static func getCrashLogsDirectory() -> URL? {
         guard let appSupportDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            debugPrint("[Crashes] ERROR: Could not find Application Support directory.")
+            AppAmbitLogger.log(message: "ERROR: Could not find Application Support directory.")
             return nil
         }
         
@@ -252,7 +252,7 @@ class CrashHandler: @unchecked Sendable {
             }
             return crashLogsDir
         } catch {
-            debugPrint("[Crashes] ERROR creating or verifying the crash logs directory: \(error.localizedDescription)")
+            AppAmbitLogger.log(message: "ERROR creating or verifying the crash logs directory: \(error.localizedDescription)")
             return nil
         }
     }
@@ -280,20 +280,20 @@ class CrashHandler: @unchecked Sendable {
                     let crashInfo = try decoder.decode(ExceptionInfo.self, from: data)
                     loadedCrashes.append(crashInfo)
                 } catch {
-                    debugPrint("[CrashHandler] Error loading crash file \(fileURL.lastPathComponent): \(error.localizedDescription)")
+                    AppAmbitLogger.log(message: "Error loading crash file \(fileURL.lastPathComponent): \(error.localizedDescription)")
                 }
             }
 
             return loadedCrashes.sorted(by: { $0.createdAt < $1.createdAt })
         } catch {
-            debugPrint("[CrashHandler] Error reading crashes directory: \(error.localizedDescription)")
+            AppAmbitLogger.log(message: "Error reading crashes directory: \(error.localizedDescription)")
             return []
         }
     }
 
     func clearCrashLogs() {
         guard let directory = crashStorageURL else {
-            debugPrint("[CrashHandler] ERROR: crashStorageURL is nil")
+            AppAmbitLogger.log(message: "ERROR: crashStorageURL is nil")
             return
         }
 
@@ -309,9 +309,9 @@ class CrashHandler: @unchecked Sendable {
                 try fileManager.removeItem(at: file)
             }
 
-            debugPrint("[CrashHandler] Debug: all crashes deleted from \(directory.path)")
+            AppAmbitLogger.log(message: "All crash files deleted")
         } catch {
-            debugPrint("[CrashHandler] ERROR: Failed to delete crash files — \(error.localizedDescription)")
+            AppAmbitLogger.log(message: "ERROR: Failed to delete crash files — \(error.localizedDescription)")
         }
     }
 

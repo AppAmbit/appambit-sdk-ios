@@ -28,7 +28,7 @@ final class ServiceContainer {
             reachabilityService = reachability
 
         } catch {
-            debugPrint("Error initializing ServiceContainer: \(error.localizedDescription)")
+            AppAmbitLogger.log(message: "Error initializing ServiceContainer: \(error.localizedDescription)")
             fatalError("Failed to initialize ServiceContainer")
         }
 

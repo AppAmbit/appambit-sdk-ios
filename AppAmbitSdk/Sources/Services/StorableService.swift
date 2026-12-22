@@ -207,7 +207,7 @@ final class StorableService: StorageService {
                 bindText(stmt, index: 1, value: id)
                 let stepResult = sqlite3_step(stmt)
                 if stepResult != SQLITE_DONE {
-                    debugPrint("sqlite3_step returned: \(stepResult) for id \(id)")
+                    AppAmbitLogger.log(message: "sqlite3_step returned: \(stepResult) for id \(id)")
                 }
 
                 sqlite3_reset(stmt)
@@ -306,7 +306,7 @@ final class StorableService: StorageService {
 
                 let stepResult = sqlite3_step(stmt)
                 if stepResult != SQLITE_DONE {
-                    debugPrint("sqlite3_step failed for id: \(idString) with result \(stepResult)")
+                    AppAmbitLogger.log(message: "sqlite3_step failed for id: \(idString) with result \(stepResult)")
                     throw sqliteError
                 }
 
@@ -392,7 +392,7 @@ final class StorableService: StorageService {
                 bindText(stmtLogs, index: 2, value: oldRaw)
                 let rc1 = sqlite3_step(stmtLogs)
                 if rc1 != SQLITE_DONE {
-                    debugPrint("sqlite3_step LOGS rc=\(rc1)  \(oldRaw) -> \(newRaw0)")
+                    AppAmbitLogger.log(message: "sqlite3_step LOGS rc=\(rc1)  \(oldRaw) -> \(newRaw0)")
                 }
                 
                 sqlite3_reset(stmtLogs)
@@ -402,7 +402,7 @@ final class StorableService: StorageService {
                 bindText(stmtEvts, index: 2, value: oldRaw)
                 let rc2 = sqlite3_step(stmtEvts)
                 if rc2 != SQLITE_DONE {
-                    debugPrint("sqlite3_step EVENTS rc=\(rc2)  \(oldRaw) -> \(newRaw0)")
+                    AppAmbitLogger.log(message: "sqlite3_step EVENTS rc=\(rc2)  \(oldRaw) -> \(newRaw0)")
                 }
                 
                 sqlite3_reset(stmtEvts)
@@ -412,7 +412,7 @@ final class StorableService: StorageService {
                 bindText(stmtBrcmbs, index: 2, value: oldRaw)
                 let rc3 = sqlite3_step(stmtBrcmbs)
                 if rc3 != SQLITE_DONE {
-                    debugPrint("sqlite3_step BREADCRUMBS rc=\(rc3)  \(oldRaw) -> \(newRaw0)")
+                    AppAmbitLogger.log(message: "sqlite3_step BREADCRUMBS rc=\(rc3)  \(oldRaw) -> \(newRaw0)")
                 }
                 
                 sqlite3_reset(stmtBrcmbs)
@@ -887,7 +887,7 @@ final class StorableService: StorageService {
 
                 let stepResult = sqlite3_step(stmt)
                 if stepResult != SQLITE_DONE {
-                    debugPrint("sqlite3_step failed for id: \(idString) with result \(stepResult)")
+                    AppAmbitLogger.log(message: "sqlite3_step failed for id: \(idString) with result \(stepResult)")
                     throw sqliteError
                 }
 
@@ -975,7 +975,7 @@ final class StorableService: StorageService {
                         bindText(updateStmt, index: 2, value: config.key)
                         
                         if sqlite3_step(updateStmt) != SQLITE_DONE {
-                             debugPrint("sqlite3_step UPDATE failed for key: \(config.key)")
+                             AppAmbitLogger.log(message: "sqlite3_step UPDATE failed for key: \(config.key)")
                              throw sqliteError
                         }
                         
@@ -990,7 +990,7 @@ final class StorableService: StorageService {
                     bindText(insertStmt, index: 3, value: config.value)
                     
                     if sqlite3_step(insertStmt) != SQLITE_DONE {
-                        debugPrint("sqlite3_step INSERT failed for key: \(config.key)")
+                        AppAmbitLogger.log(message: "sqlite3_step INSERT failed for key: \(config.key)")
                         throw sqliteError
                     }
                     

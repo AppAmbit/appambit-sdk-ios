@@ -19,7 +19,7 @@ public final class AppAmbitDb: NSObject, @unchecked Sendable {
     private static func ensureService() -> DbService? {
         guard let svc = service else {
             #if DEBUG
-            debugPrint("AppAmbitDb: SDK not initialized. Call AppAmbit.start() first.")
+            AppAmbitLogger.log(message: "AppAmbitDb: SDK not initialized. Call AppAmbit.start() first.")
             #endif
             return nil
         }

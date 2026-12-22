@@ -37,7 +37,7 @@ public final class Cms: NSObject {
         do {
             return try T(from: FlexibleDecoder(value: anyValue, codingPath: []))
         } catch {
-            debugPrint("Cms [decode error] \(T.self): \(error)")
+            AppAmbitLogger.log(message: "Cms [decode error] \(T.self): \(error)")
             return nil
         }
     }
@@ -48,7 +48,7 @@ public final class Cms: NSObject {
         do {
             return try T(from: FlexibleDecoder(value: jsonObj, codingPath: []))
         } catch {
-            debugPrint("Cms [decode error] \(T.self): \(error)")
+            AppAmbitLogger.log(message: "Cms [decode error] \(T.self): \(error)")
             return nil
         }
     }

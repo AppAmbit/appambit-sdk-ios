@@ -46,7 +46,7 @@ public final class ConsumerService: @unchecked Sendable {
                 userId = new
             }
         } catch {
-            debugPrint("ConsumerService buildRegisterEndpoint error: \(error)")
+            AppAmbitLogger.log(message: "ConsumerService buildRegisterEndpoint error: \(error)")
         }
 
         return RegisterEndpoint(consumer: Consumer(
@@ -81,7 +81,7 @@ public final class ConsumerService: @unchecked Sendable {
                     do {
                         try self.storageService.putConsumerId(String(consumerId))
                     } catch {
-                        debugPrint("Error saving consumerId: \(error)")
+                        AppAmbitLogger.log(message: "Error saving consumerId: \(error)")
                     }
                 }
 
@@ -103,7 +103,7 @@ public final class ConsumerService: @unchecked Sendable {
             try storageService.putConsumerId("")
             try storageService.putAppId(newKey)
         } catch {
-            debugPrint("updateAppKeyIfNeeded error: \(error)")
+            AppAmbitLogger.log(message: "updateAppKeyIfNeeded error: \(error)")
         }
     }
     
@@ -133,7 +133,7 @@ public final class ConsumerService: @unchecked Sendable {
         }
 
         if !shouldForceSync && targetToken == storedToken && targetEnabled == storedEnabled {
-            debugPrint("Consumer state (Token/Enabled) matches DB. Skipping update.")
+            AppAmbitLogger.log(message: "Consumer state (Token/Enabled) matches DB. Skipping update.")
             DispatchQueue.main.async { completion?(true) }
             return
         }
@@ -142,7 +142,7 @@ public final class ConsumerService: @unchecked Sendable {
             try storageService.putPushEnabled(targetEnabled)
             try storageService.putDeviceToken(targetToken)
         } catch {
-            debugPrint("Error saving push data to storage: \(error)")
+            AppAmbitLogger.log(message: "Error saving push data to storage: \(error)")
             DispatchQueue.main.async { completion?(false) }
             return
         }
@@ -150,13 +150,13 @@ public final class ConsumerService: @unchecked Sendable {
         // Never send enabled=true without a device token.
         // Keep local state and wait for APNs registration callback.
         if targetEnabled && targetToken.isEmpty {
-            debugPrint("Skipping consumer update: push is enabled but device token is missing.")
+            AppAmbitLogger.log(message: "Skipping consumer update: push is enabled but device token is missing.")
             DispatchQueue.main.async { completion?(false) }
             return
         }
 
         guard let consumerId = try? storageService.getConsumerId(), !consumerId.isEmpty else {
-            debugPrint("Cannot update consumer, consumerId is missing.")
+            AppAmbitLogger.log(message: "Cannot update consumer, consumerId is missing.")
             DispatchQueue.main.async { completion?(false) }
             return
         }
@@ -177,9 +177,9 @@ public final class ConsumerService: @unchecked Sendable {
             ) { result in
                 let success = (result.errorType == .none)
                 if success {
-                    debugPrint("Consumer update request sent successfully.")
+                    AppAmbitLogger.log(message: "Consumer update request sent successfully.")
                 } else {
-                    debugPrint("Failed to send consumer update request: \(result.errorType)")
+                    AppAmbitLogger.log(message: "Failed to send consumer update request: \(result.errorType)")
                 }
                 DispatchQueue.main.async {
                     completion?(success)
